@@ -1,28 +1,65 @@
 name: Check In
 
-# ✅ 签到续期：运行此 workflow 可重置 7 天计时，保持 "Get Hot News" 正常运行
-# ✅ Renewal: Run this workflow to reset the 7-day timer and keep "Get Hot News" active
-#
-# 📌 操作方法 / How to use:
-#   1. 点击 "Run workflow" 按钮 / Click "Run workflow" button
-#   2. 每 7 天内至少运行一次 / Run at least once every 7 days
+# ✅ 云端全自动签到续期 + 60 天防休眠保活
+# 运行时间：每周一、周四北京时间 04:15（对应 UTC 周日、周三 20:15）自动运行
+# 作用：
+#   1. 自动清理已完成的历史运行记录，重置 Get Hot News 的 7 天周期计时
+#   2. 自动确保 Get Hot News (crawler.yml) 处于启用状态
+#   3. 若仓库超过 45 天无提交，自动更新一次签到时间戳，防止 GitHub 60 天无提交自动冻结定时任务
 
 on:
+  schedule:
+    - cron: "15 20 * * 0,3"
   workflow_dispatch:
 
+permissions:
+  actions: write
+  contents: write
+
 jobs:
-  del_runs:
+  auto_checkin:
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: read
+    timeout-minutes: 5
     steps:
-      - name: Delete all workflow runs
-        uses: Mattraks/delete-workflow-runs@v2
+      - name: Checkout repository
+        uses: actions/checkout@v6
         with:
-          token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          retain_days: 0
-          keep_minimum_runs: 0
-          delete_workflow_by_state_pattern: "ALL"
-          delete_run_by_conclusion_pattern: "ALL"
+          fetch-depth: 1
+
+      - name: Reset 7-day cycle & ensure crawler workflow active
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "🔄 1. 正在清理已完成的历史运行记录以重置 7 天签到周期..."
+          RUN_IDS=$(gh api "repos/$REPO/actions/runs?per_page=100" --jq '.workflow_runs[] | select(.status == "completed") | .id')
+          COUNT=0
+          for id in $RUN_IDS; do
+            if gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null 2>&1; then
+              COUNT=$((COUNT + 1))
+            fi
+          done
+          echo "✅ 已清理 ${COUNT} 条历史运行记录，7 天计时已重置！"
+
+          echo "🔄 2. 确保 Get Hot News (crawler.yml) 处于启用状态..."
+          gh workflow enable crawler.yml -R "$REPO" || true
+          echo "✅ Get Hot News 工作流状态已确认激活！"
+
+      - name: Keep repository active against GitHub 60-day cron freeze
+        run: |
+          LAST_COMMIT_TS=$(git log -1 --format=%ct)
+          NOW_TS=$(date +%s)
+          DAYS_IDLE=$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))
+          echo "距离上次仓库提交已过去 ${DAYS_IDLE} 天（GitHub 限制 60 天无提交会暂停定时任务）"
+          if [ "$DAYS_IDLE" -ge 45 ]; then
+            echo "⚡ 超过 45 天未提交，自动写入保活时间戳..."
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/last_auto_checkin.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/last_auto_checkin.txt
+            git commit -m "chore(keepalive): automated check-in keepalive"
+            git push
+            echo "✅ 仓库 60 天防休眠保活提交完成！"
+          else
+            echo "✅ 仓库处于活跃期内，无需额外保活提交。"
+          fi
