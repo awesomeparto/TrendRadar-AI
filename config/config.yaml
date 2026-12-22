@@ -127,34 +127,33 @@ rss:
   # - 正整数：覆盖全局设置，只推送此天数内的文章
   # - 0：禁用此频道的新鲜度过滤，推送所有文章
   feeds:
-    - id: "openai-news"
-      name: "OpenAI 官方动态"
-      url: "https://openai.com/news/rss.xml"
+    - id: "ithome"
+      name: "IT之家"
+      url: "https://www.ithome.com/rss/"
 
-    - id: "huggingface-blog"
-      name: "Hugging Face Blog"
-      url: "https://huggingface.co/blog/feed.xml"
+    - id: "ifanr"
+      name: "爱范儿"
+      url: "https://www.ifanr.com/feed"
 
-    - id: "techcrunch-ai"
-      name: "TechCrunch AI"
-      url: "https://techcrunch.com/category/artificial-intelligence/feed/"
+    - id: "tmtpost"
+      name: "钛媒体"
+      url: "https://www.tmtpost.com/rss.xml"
 
-    - id: "mit-tr-ai"
-      name: "MIT 科技评论 AI"
-      url: "https://www.technologyreview.com/topic/artificial-intelligence/feed"
+    - id: "huxiu"
+      name: "虎嗅"
+      url: "https://rss.huxiu.com/"
 
-    - id: "hacker-news"
-      name: "Hacker News"
-      url: "https://hnrss.org/frontpage"
+    - id: "oschina"
+      name: "开源中国"
+      url: "https://www.oschina.net/news/rss"
+
+    - id: "infoq"
+      name: "InfoQ中文"
+      url: "https://www.infoq.cn/feed"
 
     - id: "sspai"
       name: "少数派"
       url: "https://sspai.com/feed"
-
-    - id: "ruanyifeng"
-      name: "阮一峰的网络日志"
-      url: "http://www.ruanyifeng.com/blog/atom.xml"
-      enabled: false                  # 禁用
 
     # 自定义源示例
     # - id: "custom-feed"
@@ -322,7 +321,7 @@ display:
 #    配对项（如 Telegram token 和 chat_id）数量必须一致
 # ===============================================================
 notification:
-  enabled: true                       # 是否启用通知功能（true=启用, false=关闭）—— 总开关
+  enabled: false                      # 禁用纯标题列表推送，改由 scripts/pushplus_rich_digest.py 发送图文整合 HTML 简报
                                       # 开启 schedule 后此项仍为总开关：false=永远不推送，true=由调度控制
 
   # 推送渠道配置
