@@ -1,18 +1,11 @@
 # coding=utf-8
 """
-全球一手 AI 资讯 · 跨洋中译深度整合 + 免梯图文推送引擎 (0 成本 / 海外高权重 / 双语图文 HTML)
+全球一手 AI 资讯 · 免梯中文全文图文阅读站 + 微信页内可展开双模推送引擎 (0 成本)
 
-核心设计（针对用户需求定制）：
-1. 海外一手资讯高权重（占比 ~80%）：
-   直采 OpenAI、Google AI、Hugging Face、The Verge AI、TechCrunch AI、MIT Tech Review AI、
-   MarkTechPost（大模型研究/开源权重）、Simon Willison、Ars Technica、Hacker News 等海外一手源；
-   国内资讯（IT之家、华尔街见闻、财联社、知乎等）权重适当放低，仅保留 2~3 条重磅补充。
-2. 英文原站正文深抓 + 自动中文翻译与整合（0 API 费用）：
-   在 GitHub Actions 海外节点直接深入访问英文原网页，提取核心事实段落与技术指标，
-   自动翻译为流畅中文（标题中英双语对照 + 200~260 字中文核心内容整合），手机不挂梯子无需点开原网页即可在微信内完整读懂。
-3. 海外原版配图免梯加速（图文配合）：
-   提取海外原文高清架构图/实拍配图（og:image / 正文大图），自动通过全球图片加速网关 (wsrv.nl)
-   镜像优化，手机微信无梯子环境下也能秒加载国外文章原图。
+彻底解决微信内「点不开内容 / 外链白屏打不开」三大问题：
+1. 【核心速览可点开】：每条速览均采用原生 HTML5 <details><summary> 手风琴交互，在微信内点击即刻 0 毫秒展开配图 + 深度摘要 + 全文直达按钮。
+2. 【重点图文深读可点开】：自动抓取海外一手英文原站完整多段正文（最高 3000+ 字符）与多张原版架构图/配图，全部编译为中文全文并自动发布至专属免梯阅读站（awesomeparto.github.io，国内微信裸连 1 秒直开，无需梯子！）。点击标题、图片或按钮均直接打开免梯中文全文阅读页，不再跳往微信打不开的境外死链。
+3. 【更多海外编译可点开】：底部快讯同样支持微信页内点击展开详情 + 一键打开免梯中文全文阅读页。
 """
 
 from __future__ import annotations
@@ -45,10 +38,11 @@ DESKTOP_UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-# ═══════════════════════════════════════════════════════════════
-# 1. 海外一手 AI 核心源（高权重，GitHub Actions 美国节点直连秒抓）
-#    ai_dedicated=True 表示该频道本身就是纯 AI 垂直频道，新模型代号即使未收录词表也自动纳入
-# ═══════════════════════════════════════════════════════════════
+PAGES_BASE_URL = os.environ.get(
+    "PAGES_BASE_URL", "https://awesomeparto.github.io/TrendRadar-AI"
+).rstrip("/")
+
+# 1. 海外一手 AI 核心源（高权重，占比 ~80%）
 OVERSEAS_FIRST_HAND_FEEDS = [
     {
         "id": "openai",
@@ -140,9 +134,7 @@ OVERSEAS_FIRST_HAND_FEEDS = [
     },
 ]
 
-# ═══════════════════════════════════════════════════════════════
-# 2. 国内辅助资讯源（低权重，仅挑最重磅的少量条目作补充）
-# ═══════════════════════════════════════════════════════════════
+# 2. 国内辅助资讯源（低权重，仅挑 2~3 条重磅作补充）
 DOMESTIC_RSS_FEEDS = [
     {"id": "ithome", "name": "IT之家", "url": "https://www.ithome.com/rss/", "base_weight": 72},
     {"id": "oschina", "name": "开源中国", "url": "https://www.oschina.net/news/rss", "base_weight": 70},
@@ -153,10 +145,8 @@ DOMESTIC_HOTLISTS = [
     ("wallstreetcn-hot", "华尔街见闻", 74),
     ("cls-hot", "财联社", 73),
     ("zhihu", "知乎热榜", 70),
-    ("baidu", "百度热搜", 64),
 ]
 
-# 国内直连图片域名（无需走海外图片代理）
 DOMESTIC_IMG_DOMAINS = (
     "ithome.com",
     "ifanr.com",
@@ -211,7 +201,6 @@ NOISE_PATTERNS = [
 
 
 def has_cjk(text: str) -> bool:
-    """检测文本是否主要包含中文字符"""
     if not text:
         return False
     cjk_count = len(re.findall(r"[\u4e00-\u9fa5]", text))
@@ -222,10 +211,7 @@ def is_usable_image(img_url: str) -> bool:
     if not img_url or not img_url.startswith(("http://", "https://")):
         return False
     low = img_url.lower()
-    for bad in BAD_IMAGE_PATTERNS:
-        if bad in low:
-            return False
-    return True
+    return not any(bad in low for bad in BAD_IMAGE_PATTERNS)
 
 
 def normalize_image_url(img_url: str, base_url: str = "") -> str:
@@ -239,62 +225,60 @@ def normalize_image_url(img_url: str, base_url: str = "") -> str:
     return img_url
 
 
-def to_wechat_safe_image(img_url: str, is_overseas: bool) -> str:
-    """
-    将海外原版配图转换为国内无梯子手机微信也能秒开的全球 CDN 镜像地址 (wsrv.nl)
-    国内 CDN 图片则直接升级为 HTTPS。
-    """
+def to_wechat_safe_image(img_url: str) -> str:
+    """将海外原版图片转为国内微信无梯子秒开的全球 CDN 镜像地址 (wsrv.nl)"""
     if not img_url:
         return ""
     host = (urlparse(img_url).hostname or "").lower()
-    is_domestic_cdn = any(host == d or host.endswith("." + d) for d in DOMESTIC_IMG_DOMAINS)
-    if not is_overseas and is_domestic_cdn:
-        if img_url.startswith("http://"):
-            return "https://" + img_url[7:]
-        return img_url
-    if is_domestic_cdn:
+    if any(host == d or host.endswith("." + d) for d in DOMESTIC_IMG_DOMAINS):
         return "https://" + img_url[7:] if img_url.startswith("http://") else img_url
     enc = urllib.parse.quote(img_url, safe="")
-    return f"https://wsrv.nl/?url={enc}&w=720&q=82&output=jpg"
+    return f"https://wsrv.nl/?url={enc}&w=760&q=82&output=jpg"
 
 
-def extract_first_good_image(raw_html: str, base_url: str = "") -> str:
+def extract_good_images(raw_html: str, base_url: str = "", max_imgs: int = 4) -> List[str]:
     if not raw_html:
-        return ""
+        return []
     unesc = html.unescape(raw_html)
     candidates = re.findall(
         r"<img[^>]+?(?:data-original|data-src|src)=[\x22\x27]([^\x22\x27]+)[\x22\x27]",
         unesc,
         flags=re.I,
     )
+    out: List[str] = []
+    seen = set()
     for c in candidates:
-        # 处理 srcset 可能带空格宽度
         c_clean = c.strip().split(" ")[0]
         u = normalize_image_url(c_clean, base_url)
-        if is_usable_image(u):
-            return u
-    return ""
+        if is_usable_image(u) and u not in seen:
+            seen.add(u)
+            out.append(u)
+            if len(out) >= max_imgs:
+                break
+    return out
 
 
-def clean_raw_text(raw_html_or_text: str, title: str = "", max_chars: int = 900) -> str:
-    """从 HTML 或 RSS 摘要中清洗出高信息密度的原文段落（供后续英译中或直接展示）"""
+def extract_clean_paragraphs(raw_html_or_text: str, title: str = "", max_paras: int = 10, max_total_chars: int = 2800) -> List[str]:
+    """将 HTML 清洗为独立的干净正文段落列表（保留完整文章结构供全文阅读站翻译展示）"""
     if not raw_html_or_text:
-        return ""
+        return []
     text = html.unescape(raw_html_or_text)
-    text = re.sub(r"</(p|div|li|h\d|blockquote|br)\s*>", "\n", text, flags=re.I)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     text = re.sub(r"<script[^>]*>.*?</script>", "", text, flags=re.I | re.S)
     text = re.sub(r"<style[^>]*>.*?</style>", "", text, flags=re.I | re.S)
     text = re.sub(r"<figcaption[^>]*>.*?</figcaption>", "", text, flags=re.I | re.S)
+    text = re.sub(r"</(p|div|li|h\d|blockquote|section|tr)\s*>", "\n", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     text = re.sub(r"<[^>]+>", " ", text)
 
     for pat in NOISE_PATTERNS:
         text = re.sub(pat, "", text, flags=re.I)
 
-    lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines()]
-    good_lines = []
-    for ln in lines:
-        if len(ln) < 18:
+    paras: List[str] = []
+    total_len = 0
+    seen_p = set()
+    for raw_ln in text.splitlines():
+        ln = re.sub(r"\s+", " ", raw_ln).strip()
+        if len(ln) < 25:
             continue
         low = ln.lower()
         if any(
@@ -305,88 +289,91 @@ def clean_raw_text(raw_html_or_text: str, title: str = "", max_chars: int = 900)
                 "all rights reserved",
                 "cookie policy",
                 "privacy policy",
+                "terms of service",
                 "image credits:",
                 "photo by ",
                 "getty images",
                 "题图来自",
                 "图片来源",
+                "ICP备",
+                "版权所有",
             )
         ):
             continue
-        good_lines.append(ln)
+        if title and low == title.lower():
+            continue
+        sig = low[:50]
+        if sig in seen_p:
+            continue
+        seen_p.add(sig)
+        paras.append(ln)
+        total_len += len(ln)
+        if len(paras) >= max_paras or total_len >= max_total_chars:
+            break
+    return paras
 
-    if not good_lines:
-        return ""
 
-    merged = " ".join(good_lines[:6]).strip()
-    merged = re.sub(r"\s{2,}", " ", merged)
-    if title and merged.lower().startswith(title.lower()):
-        merged = merged[len(title) :].lstrip(" :：—-｜|,，.")
-    return merged[:max_chars].strip()
-
-
-def trim_chinese_digest(zh_text: str, max_chars: int = 235) -> str:
-    """将翻译或提取后的中文摘要优雅裁剪到完整句号"""
+def trim_chinese_digest(zh_text: str, max_chars: int = 230) -> str:
     zh_text = re.sub(r"\s+", " ", (zh_text or "")).strip()
     if len(zh_text) <= max_chars:
         return zh_text
     cut = zh_text[:max_chars]
-    last_punc = max(cut.rfind("。"), cut.rfind("！"), cut.rfind("？"), cut.rfind("；"), cut.rfind(". "))
+    last_punc = max(cut.rfind("。"), cut.rfind("！"), cut.rfind("？"), cut.rfind("；"))
     if last_punc >= int(max_chars * 0.55):
         return cut[: last_punc + 1].strip()
     return cut.rstrip("，,、 ") + "……"
 
 
 def translate_en_to_zh(text: str) -> str:
-    """
-    免费高精度英译中（0 API Key、0 费用）：
-    主通道：Google GTX 神经机器翻译（GitHub Actions 美国节点直连 ~50ms，保留技术专有名词）
-    备用通道：MyMemory 免费翻译接口
-    """
+    """免费高精度英译中（支持最多 ~2800 字符长文分段翻译，保持段落换行结构）"""
     text = (text or "").strip()
     if not text or has_cjk(text):
         return text
 
-    # 控制单次翻译长度在 1100 字符内，确保完整快译
-    snippet = text[:1100]
-    try:
-        resp = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={
-                "client": "gtx",
-                "sl": "auto",
-                "tl": "zh-CN",
-                "dt": "t",
-                "q": snippet,
-            },
-            headers={"User-Agent": DESKTOP_UA},
-            timeout=8,
-        )
-        if resp.status_code == 200:
-            arr = resp.json()
-            if isinstance(arr, list) and arr and isinstance(arr[0], list):
-                translated = "".join(seg[0] for seg in arr[0] if isinstance(seg, list) and seg and seg[0])
-                if translated.strip():
-                    return translated.strip()
-    except Exception:
-        pass
+    # 按 1300 字符分块（按段落边界切分），避免单次 GET URL 过长
+    chunks: List[str] = []
+    cur = []
+    cur_len = 0
+    for line in text.split("\n"):
+        if cur_len + len(line) > 1250 and cur:
+            chunks.append("\n".join(cur))
+            cur = [line]
+            cur_len = len(line)
+        else:
+            cur.append(line)
+            cur_len += len(line) + 1
+    if cur:
+        chunks.append("\n".join(cur))
 
-    # Fallback: MyMemory Free API (max 500 chars)
-    try:
-        resp2 = requests.get(
-            "https://api.mymemory.translated.net/get",
-            params={"q": snippet[:480], "langpair": "en|zh-CN"},
-            headers={"User-Agent": DESKTOP_UA},
-            timeout=8,
-        )
-        if resp2.status_code == 200:
-            t2 = (resp2.json().get("responseData") or {}).get("translatedText") or ""
-            if t2 and "MYMEMORY WARNING" not in t2:
-                return html.unescape(t2).strip()
-    except Exception:
-        pass
+    translated_chunks: List[str] = []
+    for chk in chunks[:3]:
+        ok = False
+        try:
+            resp = requests.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={
+                    "client": "gtx",
+                    "sl": "auto",
+                    "tl": "zh-CN",
+                    "dt": "t",
+                    "q": chk,
+                },
+                headers={"User-Agent": DESKTOP_UA},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                arr = resp.json()
+                if isinstance(arr, list) and arr and isinstance(arr[0], list):
+                    tr = "".join(seg[0] for seg in arr[0] if isinstance(seg, list) and seg and seg[0])
+                    if tr.strip():
+                        translated_chunks.append(tr.strip())
+                        ok = True
+        except Exception:
+            pass
+        if not ok:
+            translated_chunks.append(chk)
 
-    return text
+    return "\n".join(translated_chunks).strip()
 
 
 class KeywordMatcher:
@@ -411,7 +398,6 @@ class KeywordMatcher:
             if isinstance(gf, str) and gf.lower() in combined_lower:
                 return None
 
-        # 先用标题精准匹配分类，再用摘要辅助归类（仅针对纯 AI 垂直源）
         for check_text in (title_lower, combined_lower if allow_unmatched_ai_channel else ""):
             if not check_text:
                 continue
@@ -426,9 +412,7 @@ class KeywordMatcher:
                     continue
                 return grp.get("display_name") or grp.get("group_key") or "AI 前沿"
 
-        if allow_unmatched_ai_channel:
-            return "海外 AI 前沿"
-        return None
+        return "海外 AI 前沿" if allow_unmatched_ai_channel else None
 
 
 def _entry_is_fresh(entry: Dict, max_age_hours: int) -> bool:
@@ -436,32 +420,30 @@ def _entry_is_fresh(entry: Dict, max_age_hours: int) -> bool:
     if not st:
         return True
     try:
-        pub_ts = calendar.timegm(st)
-        now_ts = time.time()
-        # 允许轻微未来时区偏差
-        return (now_ts - pub_ts) <= max_age_hours * 3600
+        return (time.time() - calendar.timegm(st)) <= max_age_hours * 3600
     except Exception:
         return True
 
 
-def _extract_entry_image(entry: Dict, raw_body: str, link: str) -> str:
-    # 1. media_content / media_thumbnail
+def _extract_entry_images(entry: Dict, raw_body: str, link: str) -> List[str]:
+    imgs: List[str] = []
     for key in ("media_content", "media_thumbnail"):
         media_list = entry.get(key) or []
         if isinstance(media_list, list):
             for m in media_list:
                 if isinstance(m, dict) and m.get("url"):
                     u = normalize_image_url(str(m["url"]), link)
-                    if is_usable_image(u):
-                        return u
-    # 2. enclosures / links
+                    if is_usable_image(u) and u not in imgs:
+                        imgs.append(u)
     for lnk in entry.get("links") or []:
         if isinstance(lnk, dict) and "image" in str(lnk.get("type") or ""):
             u = normalize_image_url(str(lnk.get("href") or ""), link)
-            if is_usable_image(u):
-                return u
-    # 3. HTML img tag
-    return extract_first_good_image(raw_body, link)
+            if is_usable_image(u) and u not in imgs:
+                imgs.append(u)
+    for u in extract_good_images(raw_body, link, max_imgs=4):
+        if u not in imgs:
+            imgs.append(u)
+    return imgs[:4]
 
 
 def fetch_rss_group(feeds: List[Dict], matcher: KeywordMatcher, is_overseas: bool) -> List[Dict]:
@@ -476,11 +458,9 @@ def fetch_rss_group(feeds: List[Dict], matcher: KeywordMatcher, is_overseas: boo
                 timeout=12,
             )
             if resp.status_code != 200:
-                print(f"[{'海外' if is_overseas else '国内'}RSS] {feed['name']} HTTP {resp.status_code}，跳过")
                 return []
             parsed = feedparser.parse(resp.content)
-        except Exception as e:
-            print(f"[{'海外' if is_overseas else '国内'}RSS] {feed['name']} 跳过: {e}")
+        except Exception:
             return []
 
         max_age_h = feed.get("max_age_hours", 48 if not is_overseas else 84)
@@ -490,41 +470,37 @@ def fetch_rss_group(feeds: List[Dict], matcher: KeywordMatcher, is_overseas: boo
         for idx, entry in enumerate((parsed.entries or [])[:25]):
             if not _entry_is_fresh(entry, max_age_h):
                 continue
-
-            title = html.unescape(str(entry.get("title") or "")).strip()
-            title = re.sub(r"\s+", " ", title)
+            title = re.sub(r"\s+", " ", html.unescape(str(entry.get("title") or "")).strip())
             link = str(entry.get("link") or "").strip()
             if not title or not link:
                 continue
 
-            # Hacker News 特殊处理：如果是 hnrss，description 里往往只有 Comments URL，真正的外链在 link
             raw_body = ""
             if entry.get("content") and isinstance(entry["content"], list):
                 raw_body = str(entry["content"][0].get("value") or "")
             if not raw_body:
                 raw_body = str(entry.get("summary") or entry.get("description") or "")
 
-            raw_summary = clean_raw_text(raw_body, title=title, max_chars=950)
-            category = matcher.classify(title, raw_summary, allow_unmatched_ai_channel=ai_dedicated)
+            paras = extract_clean_paragraphs(raw_body, title=title, max_paras=10, max_total_chars=2800)
+            joined_preview = " ".join(paras)[:300]
+            category = matcher.classify(title, joined_preview, allow_unmatched_ai_channel=ai_dedicated)
             if not category:
                 continue
 
-            img_url = _extract_entry_image(entry, raw_body, link)
+            imgs = _extract_entry_images(entry, raw_body, link)
             region_tag = "🌍 海外一手" if is_overseas else "🇨🇳 国内精选"
             out.append(
                 {
                     "title_orig": title,
-                    "title": title,
                     "url": link,
                     "source": feed["name"],
                     "is_overseas": is_overseas,
                     "region_tag": region_tag,
                     "category": category,
-                    "raw_summary": raw_summary,
-                    "summary": "",
-                    "image": img_url,
+                    "orig_paras": paras,
+                    "images": imgs,
                     "hot_badge": f"{region_tag} · {feed['name']}",
-                    "score": base_w - min(idx * 2, 24) + (12 if img_url else 0) + (8 if len(raw_summary) > 100 else 0),
+                    "score": base_w - min(idx * 2, 24) + (12 if imgs else 0) + (10 if len(joined_preview) > 100 else 0),
                 }
             )
         print(f"[{'海外一手' if is_overseas else '国内补充'}] {feed['name']}: 命中 {len(out)} 条")
@@ -563,23 +539,21 @@ def fetch_domestic_hotlists_low_weight(matcher: KeywordMatcher) -> List[Dict]:
             if not cat:
                 continue
             extra = entry.get("extra") if isinstance(entry.get("extra"), dict) else {}
-            hover = clean_raw_text(str(extra.get("hover") or ""), title=title, max_chars=450)
+            hover_paras = extract_clean_paragraphs(str(extra.get("hover") or ""), title=title, max_paras=4)
             hot_info = str(extra.get("info") or "").strip()
             badge = f"🇨🇳 {pname} #{rank_idx}" + (f" · {hot_info}" if hot_info else "")
             out.append(
                 {
                     "title_orig": title,
-                    "title": title,
                     "url": url,
                     "source": pname,
                     "is_overseas": False,
                     "region_tag": "🇨🇳 国内热榜",
                     "category": cat,
-                    "raw_summary": hover,
-                    "summary": "",
-                    "image": "",
+                    "orig_paras": hover_paras,
+                    "images": [],
                     "hot_badge": badge,
-                    "score": base_w - min(rank_idx * 2, 24) + (8 if hover else 0),
+                    "score": base_w - min(rank_idx * 2, 24) + (8 if hover_paras else 0),
                 }
             )
         print(f"[国内热榜补充] {pname}: 命中 {len(out)} 条")
@@ -591,11 +565,13 @@ def fetch_domestic_hotlists_low_weight(matcher: KeywordMatcher) -> List[Dict]:
     return results
 
 
-def enrich_from_source_webpage(item: Dict) -> Dict:
-    """深入访问海外/国内原网页，补齐完整英文/中文核心段落与 og:image 原版高清配图"""
-    need_text = len(item.get("raw_summary") or "") < 140
-    need_img = not item.get("image")
-    if not need_text and not need_img:
+def enrich_full_article_from_webpage(item: Dict) -> Dict:
+    """深入访问海外/国内原网页，提取完整多段英文/中文正文（最高 10 段 ~2800 字符）+ 多张原版高清配图"""
+    cur_text_len = sum(len(p) for p in item.get("orig_paras", []))
+    need_more_text = cur_text_len < 650
+    need_more_imgs = len(item.get("images", [])) < 2
+
+    if not need_more_text and not need_more_imgs:
         return item
 
     url = item.get("url") or ""
@@ -610,7 +586,7 @@ def enrich_from_source_webpage(item: Dict) -> Dict:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
             },
-            timeout=9,
+            timeout=10,
             allow_redirects=True,
         )
         if resp.status_code != 200:
@@ -619,36 +595,39 @@ def enrich_from_source_webpage(item: Dict) -> Dict:
         if "pdf" in ctype or "image" in ctype:
             return item
         resp.encoding = resp.apparent_encoding or "utf-8"
-        page = resp.text[:220000]
+        page = resp.text[:260000]
     except Exception:
         return item
 
-    if need_img:
-        for prop in ("og:image", "twitter:image", "twitter:image:src"):
-            matches = re.findall(
-                rf"<meta[^>]+(?:property|name)=[\x22\x27]{re.escape(prop)}[\x22\x27][^>]+content=[\x22\x27]([^\x22\x27]+)[\x22\x27]",
-                page,
-                flags=re.I,
-            ) or re.findall(
-                rf"<meta[^>]+content=[\x22\x27]([^\x22\x27]+)[\x22\x27][^>]+(?:property|name)=[\x22\x27]{re.escape(prop)}[\x22\x27]",
-                page,
-                flags=re.I,
-            )
-            for cand in matches:
-                u = normalize_image_url(cand, resp.url)
-                if is_usable_image(u):
-                    item["image"] = u
-                    break
-            if item.get("image"):
+    imgs = list(item.get("images") or [])
+    for prop in ("og:image", "twitter:image", "twitter:image:src"):
+        matches = re.findall(
+            rf"<meta[^>]+(?:property|name)=[\x22\x27]{re.escape(prop)}[\x22\x27][^>]+content=[\x22\x27]([^\x22\x27]+)[\x22\x27]",
+            page,
+            flags=re.I,
+        ) or re.findall(
+            rf"<meta[^>]+content=[\x22\x27]([^\x22\x27]+)[\x22\x27][^>]+(?:property|name)=[\x22\x27]{re.escape(prop)}[\x22\x27]",
+            page,
+            flags=re.I,
+        )
+        for cand in matches:
+            u = normalize_image_url(cand, resp.url)
+            if is_usable_image(u) and u not in imgs:
+                imgs.insert(0, u)
                 break
 
-        if not item.get("image"):
-            art = re.search(r"<(?:article|main)[^>]*>(.*?)</(?:article|main)>", page, flags=re.I | re.S)
-            u = extract_first_good_image(art.group(1) if art else page[:80000], resp.url)
-            if u:
-                item["image"] = u
+    scope_match = re.search(r"<(?:article|main)[^>]*>(.*?)</(?:article|main)>", page, flags=re.I | re.S)
+    scope_html = scope_match.group(1) if scope_match else page[:120000]
 
-    if need_text:
+    if len(imgs) < 4:
+        for u in extract_good_images(scope_html, resp.url, max_imgs=4):
+            if u not in imgs:
+                imgs.append(u)
+            if len(imgs) >= 4:
+                break
+    item["images"] = imgs[:4]
+
+    if need_more_text:
         desc_matches = re.findall(
             r"<meta[^>]+(?:name|property)=[\x22\x27](?:og:|twitter:)?description[\x22\x27][^>]+content=[\x22\x27]([^\x22\x27]+)[\x22\x27]",
             page,
@@ -658,56 +637,44 @@ def enrich_from_source_webpage(item: Dict) -> Dict:
             page,
             flags=re.I,
         )
-        meta_desc = clean_raw_text(desc_matches[0], title=item["title_orig"], max_chars=450) if desc_matches else ""
+        meta_desc = html.unescape(desc_matches[0]).strip() if desc_matches else ""
 
-        # 优先在 <article> 或 <main> 内提取核心段落
-        scope_match = re.search(r"<(?:article|main)[^>]*>(.*?)</(?:article|main)>", page, flags=re.I | re.S)
-        scope_html = scope_match.group(1) if scope_match else page
-        raw_paras = re.findall(r"<p[^>]*>(.*?)</p>", scope_html, flags=re.I | re.S)
+        raw_p_tags = re.findall(r"<(?:p|li|blockquote)[^>]*>(.*?)</(?:p|li|blockquote)>", scope_html, flags=re.I | re.S)
+        web_paras = extract_clean_paragraphs("\n".join(raw_p_tags), title=item["title_orig"], max_paras=10, max_total_chars=2800)
+        if meta_desc and len(meta_desc) >= 35:
+            if not web_paras or meta_desc[:35].lower() not in web_paras[0].lower():
+                web_paras.insert(0, meta_desc)
 
-        good_paras = []
-        for rp in raw_paras:
-            cp = clean_raw_text(rp, title=item["title_orig"], max_chars=420)
-            if len(cp) >= 55 and "cookie" not in cp.lower() and "ICP备" not in cp:
-                good_paras.append(cp)
-            if len(" ".join(good_paras)) >= 850:
-                break
-
-        combined_text = " ".join(good_paras).strip()
-        if meta_desc and meta_desc[:40].lower() not in combined_text.lower():
-            combined_text = f"{meta_desc} {combined_text}".strip()
-        if len(combined_text) > len(item.get("raw_summary") or ""):
-            item["raw_summary"] = combined_text[:950]
+        if sum(len(p) for p in web_paras) > cur_text_len:
+            item["orig_paras"] = web_paras[:10]
 
     return item
 
 
-def translate_and_polish_item(item: Dict) -> Dict:
-    """对海外英文条目执行【标题中译 + 正文中文整合提炼 + 配图免梯镜像转换】"""
+def translate_full_article(item: Dict) -> Dict:
+    """将整篇多段英文资讯完整翻译为中文多段全文 + 浓缩导读 + 多图免梯 CDN 转换"""
     orig_title = item["title_orig"]
-    raw_sum = item.get("raw_summary") or ""
+    orig_paras: List[str] = item.get("orig_paras") or []
 
     if item["is_overseas"]:
-        if not has_cjk(orig_title):
-            zh_title = translate_en_to_zh(orig_title)
-            item["title_zh"] = zh_title
+        item["title_zh"] = translate_en_to_zh(orig_title) if not has_cjk(orig_title) else orig_title
+        if orig_paras:
+            joined_en = "\n".join(orig_paras)
+            joined_zh = translate_en_to_zh(joined_en) if not has_cjk(joined_en) else joined_en
+            zh_paras = [p.strip() for p in joined_zh.split("\n") if p.strip()]
+            item["zh_paras"] = zh_paras
+            item["summary"] = trim_chinese_digest(" ".join(zh_paras), max_chars=235)
         else:
-            item["title_zh"] = orig_title
-
-        if raw_sum:
-            zh_sum = translate_en_to_zh(raw_sum) if not has_cjk(raw_sum) else raw_sum
-            item["summary"] = trim_chinese_digest(zh_sum, max_chars=245)
-        else:
-            item["summary"] = "海外一手首发动态（原页面为交互式演示或简讯，可在电脑端挂梯打开原链接查看完整技术细节）。"
+            item["zh_paras"] = ["该条目为海外首发交互页面或快讯讨论，核心标题信息已完成编译。"]
+            item["summary"] = item["zh_paras"][0]
     else:
         item["title_zh"] = orig_title
-        item["summary"] = trim_chinese_digest(raw_sum, max_chars=185) or "国内平台热议 AI 动态。"
+        item["zh_paras"] = orig_paras if orig_paras else ["国内热议 AI 话题动态。"]
+        item["summary"] = trim_chinese_digest(" ".join(item["zh_paras"]), max_chars=185)
 
-    if item.get("image"):
-        item["wechat_image"] = to_wechat_safe_image(item["image"], is_overseas=item["is_overseas"])
-    else:
-        item["wechat_image"] = ""
-
+    safe_imgs = [to_wechat_safe_image(u) for u in (item.get("images") or []) if u]
+    item["wechat_images"] = [u for u in safe_imgs if u]
+    item["wechat_image"] = item["wechat_images"][0] if item["wechat_images"] else ""
     return item
 
 
@@ -717,20 +684,14 @@ def _title_tokens(title: str) -> set:
     if len(words) >= 3:
         return set(words)
     compact = re.sub(r"\s+", "", cleaned)
-    if len(compact) < 4:
-        return {compact}
-    return {compact[i : i + 2] for i in range(len(compact) - 1)}
+    return {compact} if len(compact) < 4 else {compact[i : i + 2] for i in range(len(compact) - 1)}
 
 
 def deduplicate_and_select(overseas_items: List[Dict], domestic_items: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
-    """
-    去重并按【海外一手 ~80% + 国内重磅 ~20%】配比精选，
-    确保推送核心全是海外一手干货，同时不错过国内真正的大新闻。
-    """
     def _dedup(pool_items: List[Dict]) -> List[Dict]:
         ordered = sorted(
             pool_items,
-            key=lambda x: (x.get("score", 0), 1 if x.get("image") else 0, len(x.get("raw_summary") or "")),
+            key=lambda x: (x.get("score", 0), len(x.get("images") or []), sum(len(p) for p in x.get("orig_paras", []))),
             reverse=True,
         )
         out: List[Dict] = []
@@ -746,10 +707,10 @@ def deduplicate_and_select(overseas_items: List[Dict], domestic_items: List[Dict
                 if toks and et and (len(toks & et) / min(len(toks), len(et))) >= 0.65:
                     if it["source"] not in out[idx]["platforms"]:
                         out[idx]["platforms"].append(it["source"])
-                    if not out[idx].get("image") and it.get("image"):
-                        out[idx]["image"] = it["image"]
-                    if len(it.get("raw_summary") or "") > len(out[idx].get("raw_summary") or ""):
-                        out[idx]["raw_summary"] = it["raw_summary"]
+                    if not out[idx].get("images") and it.get("images"):
+                        out[idx]["images"] = it["images"]
+                    if sum(len(p) for p in it.get("orig_paras", [])) > sum(len(p) for p in out[idx].get("orig_paras", [])):
+                        out[idx]["orig_paras"] = it["orig_paras"]
                     is_dup = True
                     break
             if not is_dup:
@@ -760,9 +721,7 @@ def deduplicate_and_select(overseas_items: List[Dict], domestic_items: List[Dict
         return out
 
     ov_dedup = _dedup(overseas_items)
-    # 保证海外多个源均衡出现（同一源在精选区最多占 3 条，避免单一博客霸榜）
-    ov_balanced: List[Dict] = []
-    ov_overflow: List[Dict] = []
+    ov_balanced, ov_overflow = [], []
     src_counter: Dict[str, int] = {}
     for it in ov_dedup:
         s = it["source"]
@@ -771,81 +730,214 @@ def deduplicate_and_select(overseas_items: List[Dict], domestic_items: List[Dict
             src_counter[s] = src_counter.get(s, 0) + 1
         else:
             ov_overflow.append(it)
-    ov_final = (ov_balanced + ov_overflow)[:12]
-
-    dom_dedup = _dedup(domestic_items)[:3]
-    return ov_final, dom_dedup
+    return (ov_balanced + ov_overflow)[:11], _dedup(domestic_items)[:3]
 
 
-def build_global_bilingual_html(
-    overseas_selected: List[Dict],
-    domestic_selected: List[Dict],
+def build_hosted_full_reader_page(
+    all_articles: List[Dict],
+    issue_title: str,
+    now_cst: datetime.datetime,
+) -> str:
+    """
+    生成部署在 GitHub Pages (awesomeparto.github.io) 上的免梯中文全文 + 多图画廊阅读站
+    微信内置浏览器无需挂梯子 1 秒直开，包含完整多段中文全文翻译、全套原版配图、英文原文折叠对照与一键复制原网址！
+    """
+    toc_links = []
+    article_sections = []
+
+    for idx, art in enumerate(all_articles, 1):
+        aid = f"art-{idx}"
+        is_ov = art["is_overseas"]
+        flag = "🌍 海外一手" if is_ov else "🇨🇳 国内补充"
+        src = html.escape(" · ".join(art.get("platforms", [art["source"]])[:2]))
+        cat = html.escape(art["category"])
+        t_zh = html.escape(art.get("title_zh") or art["title_orig"])
+        t_orig = html.escape(art["title_orig"])
+        orig_url = html.escape(art["url"])
+
+        toc_links.append(
+            f"<a class='toc-item' href='#{aid}'>"
+            f"<span class='toc-num'>{idx}</span>"
+            f"<span class='toc-txt'><b>[{html.escape(art['source'])}]</b> {t_zh}</span>"
+            f"</a>"
+        )
+
+        imgs_html = ""
+        w_imgs = art.get("wechat_images") or []
+        if w_imgs:
+            img_tags = "".join(
+                f"<img class='art-img' src='{html.escape(u)}' referrerpolicy='no-referrer' loading='lazy' alt='{t_zh}' />"
+                for u in w_imgs[:3]
+            )
+            imgs_html = f"<div class='img-grid'>{img_tags}</div>"
+
+        zh_p_html = "".join(f"<p>{html.escape(p)}</p>" for p in (art.get("zh_paras") or []))
+
+        en_toggle = ""
+        if is_ov and art.get("orig_paras"):
+            en_p_html = "".join(f"<p>{html.escape(p)}</p>" for p in art["orig_paras"])
+            en_toggle = (
+                f"<details class='en-box'><summary>🔤 展开查看英文原文段落对照（Original English Text）</summary>"
+                f"<div class='en-body'>{en_p_html}</div></details>"
+            )
+
+        en_sub = f"<div class='art-en'>Original: {t_orig}</div>" if is_ov and not has_cjk(art["title_orig"]) else ""
+
+        url_action = (
+            f"<div class='url-bar'>"
+            f"<button class='btn-copy' onclick=\"navigator.clipboard.writeText('{orig_url}').then(()=>{{this.innerText='✅ 已复制原网址，可在电脑浏览器打开'}})\">"
+            f"📋 复制原站网址（{html.escape(urlparse(art['url']).hostname or 'source')}）</button>"
+            + (f"<a class='btn-direct' href='{orig_url}' target='_blank'>直达国内原文 →</a>" if not is_ov else "")
+            + "</div>"
+        )
+
+        article_sections.append(
+            f"<article id='{aid}' class='art-card'>"
+            f"<div class='art-meta'><span class='badge {'b-ov' if is_ov else 'b-cn'}'>{flag} · {cat}</span>"
+            f"<span class='src-name'>{src}</span></div>"
+            f"<h2 class='art-h2'>{idx}. {t_zh}</h2>"
+            f"{en_sub}"
+            f"{imgs_html}"
+            f"<div class='zh-body'>{zh_p_html}</div>"
+            f"{en_toggle}"
+            f"{url_action}"
+            f"<div class='back-top'><a href='#top'>↑ 返回顶部目录</a></div>"
+            f"</article>"
+        )
+
+    time_str = now_cst.strftime("%Y-%m-%d %H:%M")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5">
+<title>{html.escape(issue_title)}</title>
+<style>
+*{{box-sizing:border-box}}
+html{{scroll-behavior:smooth}}
+body{{margin:0;padding:0;background:#f1f5f9;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;line-height:1.72}}
+.wrap{{max-width:720px;margin:0 auto;padding:12px}}
+.hero{{background:linear-gradient(135deg,#0f172a,#1e3a8a 58%,#0284c7);color:#fff;border-radius:16px;padding:20px 18px;margin-bottom:14px;box-shadow:0 4px 14px rgba(15,23,42,.12)}}
+.hero-tag{{font-size:12px;opacity:.9}}.hero h1{{font-size:21px;margin:6px 0 8px;line-height:1.35}}
+.toc{{background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:14px;margin-bottom:16px}}
+.toc-h{{font-size:15px;font-weight:700;color:#1e3a8a;margin-bottom:10px}}
+.toc-item{{display:flex;align-items:flex-start;gap:8px;padding:7px 6px;border-bottom:1px dashed #e2e8f0;text-decoration:none;color:#1e293b;font-size:13.5px;line-height:1.45}}
+.toc-item:last-child{{border-bottom:none}}
+.toc-num{{flex-shrink:0;width:20px;height:20px;border-radius:6px;background:#dbeafe;color:#1d4ed8;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;margin-top:1px}}
+.art-card{{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:18px 16px;margin-bottom:16px;scroll-margin-top:12px;box-shadow:0 1px 4px rgba(15,23,42,.04)}}
+.art-meta{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px}}
+.badge{{color:#fff;font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:99px}}
+.b-ov{{background:linear-gradient(135deg,#1d4ed8,#0284c7)}}.b-cn{{background:#64748b}}
+.src-name{{font-size:12px;color:#64748b;font-weight:600}}
+.art-h2{{font-size:18px;line-height:1.42;margin:6px 0 4px;color:#0f172a}}
+.art-en{{font-size:12px;color:#64748b;margin-bottom:10px;line-height:1.4}}
+.img-grid{{display:flex;flex-direction:column;gap:10px;margin:12px 0}}
+.art-img{{width:100%;max-height:340px;object-fit:contain;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;display:block}}
+.zh-body p{{margin:0 0 12px;font-size:15px;color:#1e293b;text-align:justify}}
+.en-box{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:9px 12px;margin-top:12px;font-size:13px}}
+.en-box summary{{cursor:pointer;color:#2563eb;font-weight:600;outline:none}}
+.en-body p{{margin:10px 0 0;color:#475569;font-size:13px;line-height:1.6}}
+.url-bar{{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #f1f5f9}}
+.btn-copy{{background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:600;cursor:pointer}}
+.btn-direct{{background:#f1f5f9;color:#334155;border-radius:8px;padding:7px 12px;font-size:12.5px;text-decoration:none;font-weight:600}}
+.back-top{{text-align:right;margin-top:8px}}.back-top a{{font-size:12px;color:#64748b;text-decoration:none}}
+.ft{{text-align:center;color:#94a3b8;font-size:12px;padding:14px 0 24px}}
+</style>
+</head>
+<body id="top">
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-tag">🌍 微信免梯直读 · 全文多段中文精译 · 原版高清组图</div>
+    <h1>{html.escape(issue_title)}</h1>
+    <div class="hero-tag">更新时间：{time_str}（北京时间）｜点击下方目录可直接跳至对应全文</div>
+  </div>
+  <div class="toc">
+    <div class="toc-h">📑 本期全文快速导航（点击直达对应译文）</div>
+    {''.join(toc_links)}
+  </div>
+  {''.join(article_sections)}
+  <div class="ft">Powered by TrendRadar-AI · 海外一手资讯自动全文编译阅读站</div>
+</div>
+</body>
+</html>"""
+
+
+def build_pushplus_wechat_html(
+    featured_all: List[Dict],
+    quick_all: List[Dict],
+    reader_url: str,
     total_ov_raw: int,
     total_dom_raw: int,
     now_cst: datetime.datetime,
 ) -> Tuple[str, str]:
-    """构建【海外一手为主 + 双语对照 + 完整中文解读 + 免梯配图】的微信 HTML 内参（严格控制在 <18KB）"""
+    """
+    构建发送给 PushPlus 的微信卡片 HTML（严格控制在 <=18.5KB）：
+    - 【1. 核心速览】：每条均使用 <details><summary> 点击即刻原地展开详情 + 免梯全文链接！
+    - 【2. 重点图文深读】：标题、图片、底部按钮全部可点开，直达免梯中文全文阅读站对应章节 (#art-N)！
+    - 【3. 更多海外编译】：每条同样使用 <details><summary> 点击展开编译详情 + 免梯全文直达按钮！
+    """
     hour = now_cst.hour
     period_label = "早报" if hour < 11 else ("午报" if hour < 17 else "晚报")
     date_str = now_cst.strftime("%m月%d日")
     time_str = now_cst.strftime("%H:%M")
 
-    # 重点图文深读：优先选 6 条海外一手 + 1 条国内最重磅（共 7 张图文卡片）
-    ov_with_img = [x for x in overseas_selected if x.get("wechat_image")]
-    ov_no_img = [x for x in overseas_selected if not x.get("wechat_image")]
-    ov_featured = (ov_with_img + ov_no_img)[:6]
-    ov_quick = [x for x in overseas_selected if x not in ov_featured][:5]
+    # 为所有展示文章分配稳定的 #art-1 .. #art-N 锚点（与 hosted reader 一一对应）
+    combined = featured_all + quick_all
+    for idx, art in enumerate(combined, 1):
+        art["_anchor_url"] = f"{reader_url}#art-{idx}"
+        art["_idx"] = idx
 
-    dom_featured = domestic_selected[:1]
-    dom_quick = domestic_selected[1:3]
-
-    featured_all = ov_featured + dom_featured
-    quick_all = ov_quick + dom_quick
-
+    # 1. 顶部【海外一手 AI 核心速览】—— 每一条都可点击 <details> 原地展开 + 打开免梯全文！
+    ov_top5 = [x for x in featured_all if x["is_overseas"]][:5]
     overview_rows = []
-    for idx, ov in enumerate(ov_featured[:5], 1):
+    for i, ov in enumerate(ov_top5, 1):
         src = html.escape(ov["source"])
         t_zh = html.escape(ov.get("title_zh") or ov["title_orig"])
-        short_zh = trim_chinese_digest(ov.get("summary") or "", max_chars=72)
-        short_span = f"<span class='ov-s'> — {html.escape(short_zh)}</span>" if short_zh else ""
+        full_link = html.escape(ov["_anchor_url"])
+        sum_zh = html.escape(trim_chinese_digest(ov.get("summary") or "", max_chars=170))
         overview_rows.append(
-            f"<div class='ov-i'><span class='tag-ov'>{idx}. {src}</span><b>{t_zh}</b>{short_span}</div>"
+            f"<details class='ov-d'>"
+            f"<summary class='ov-sum'><span class='tag-ov'>{i}. {src}</span>"
+            f"<b>{t_zh}</b> <span class='tap-hint'>▾ 点击展开</span></summary>"
+            f"<div class='ov-pop'>{sum_zh}"
+            f"<div class='ov-go'><a href='{full_link}'>📖 打开完整中文全文与组图（免梯秒开） →</a></div>"
+            f"</div></details>"
         )
 
+    # 2. 中部【全球一手重点图文深读】—— 标题、图片、按钮全部链接到免梯中文全文阅读页 #art-N！
     featured_cards = []
-    for idx, ft in enumerate(featured_all, 1):
+    for ft in featured_all:
+        idx = ft["_idx"]
         is_ov = ft["is_overseas"]
         cat = html.escape(ft["category"])
         t_zh = html.escape(ft.get("title_zh") or ft["title_orig"])
         t_orig = html.escape(ft["title_orig"])
-        url = html.escape(ft["url"])
+        full_link = html.escape(ft["_anchor_url"])
         badge_cls = "pill-ov" if is_ov else "pill-cn"
         badge_prefix = "🌍 海外一手" if is_ov else "🇨🇳 国内补充"
         src_label = html.escape(" · ".join(ft.get("platforms", [ft["source"]])[:2]))
+        para_cnt = len(ft.get("zh_paras") or [])
 
-        orig_sub = (
-            f"<div class='c-en'>EN: {t_orig}</div>"
-            if is_ov and not has_cjk(ft["title_orig"])
-            else ""
-        )
+        orig_sub = f"<div class='c-en'>EN: {t_orig}</div>" if is_ov and not has_cjk(ft["title_orig"]) else ""
 
         img_html = ""
         if ft.get("wechat_image"):
             img_src = html.escape(ft["wechat_image"])
-            img_html = f"<img class='c-img' src='{img_src}' referrerpolicy='no-referrer' alt='{t_zh}' />"
-
-        sum_label = "中文深度编译：" if is_ov else "核心内容提炼："
-        link_tip = "英文原站（电脑挂梯直达） →" if is_ov else "国内原文 →"
+            img_html = (
+                f"<a href='{full_link}' style='display:block;text-decoration:none'>"
+                f"<img class='c-img' src='{img_src}' referrerpolicy='no-referrer' alt='{t_zh}' /></a>"
+            )
 
         featured_cards.append(
             f"<div class='card'>"
             f"<div class='c-top'><span class='{badge_cls}'>{badge_prefix} · {cat}</span>"
             f"<span class='meta'>{src_label}</span></div>"
-            f"<div class='c-ttl'>{idx}. {t_zh}</div>"
+            f"<a class='c-ttl' href='{full_link}'>{idx}. {t_zh}</a>"
             f"{orig_sub}"
             f"{img_html}"
-            f"<div class='c-sum'><b>{sum_label}</b>{html.escape(ft.get('summary') or '')}</div>"
-            f"<div class='c-lnk'><a href='{url}'>{link_tip}</a></div>"
+            f"<div class='c-sum'><b>核心导读：</b>{html.escape(ft.get('summary') or '')}</div>"
+            f"<a class='btn-read' href='{full_link}'>📖 点击阅读中文全文精译（共 {para_cnt} 段 + 高清组图，免梯直开） →</a>"
             f"</div>"
         )
 
@@ -855,11 +947,15 @@ def build_global_bilingual_html(
         ".tr-w{max-width:640px;margin:0 auto;padding:8px;background:#f1f5f9;"
         "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}"
         ".hero{background:linear-gradient(135deg,#0f172a,#1e3a8a 55%,#0284c7);color:#fff;border-radius:14px;padding:16px;margin-bottom:12px}"
-        ".hero-sub{font-size:12px;opacity:.9}.hero-t{font-size:19px;font-weight:800;margin:4px 0 6px}"
-        ".box-ov{background:#fff;border:1px solid #bfdbfe;border-radius:12px;padding:13px;margin-bottom:12px}"
+        ".hero-sub{font-size:12px;opacity:.9}.hero-t{font-size:19px;font-weight:800;margin:4px 0 8px}"
+        ".hero-btn{display:block;text-align:center;background:#fff;color:#1e3a8a;font-weight:700;font-size:13.5px;padding:8px 12px;border-radius:9px;text-decoration:none;margin-top:10px}"
+        ".box-ov{background:#fff;border:1px solid #bfdbfe;border-radius:12px;padding:12px;margin-bottom:12px}"
         ".ov-h{font-size:15px;font-weight:700;color:#1e3a8a;margin-bottom:8px}"
-        ".ov-tip{background:#eff6ff;border-radius:8px;padding:7px 10px;font-size:12px;color:#1d4ed8;margin-bottom:9px;line-height:1.5}"
-        ".ov-i{margin-bottom:7px;line-height:1.55;font-size:13.5px;color:#1e293b}.ov-s{color:#475569}"
+        ".ov-d{border-bottom:1px dashed #e2e8f0;padding:7px 0}.ov-d:last-child{border-bottom:none}"
+        ".ov-sum{cursor:pointer;font-size:13.5px;line-height:1.5;color:#0f172a;list-style:none;outline:none}"
+        ".tap-hint{color:#2563eb;font-size:11.5px;font-weight:600;margin-left:4px}"
+        ".ov-pop{background:#eff6ff;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:13px;color:#1e293b;line-height:1.6}"
+        ".ov-go{margin-top:6px;text-align:right}.ov-go a{color:#1d4ed8;font-weight:700;font-size:12.5px;text-decoration:none}"
         ".tag-ov{display:inline-block;background:#dbeafe;color:#1e40af;font-weight:600;font-size:11px;padding:1px 6px;border-radius:4px;margin-right:5px}"
         ".sec-t{font-size:15px;font-weight:700;margin:12px 4px 8px;color:#0f172a}"
         ".card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:13px;margin-bottom:12px}"
@@ -867,77 +963,76 @@ def build_global_bilingual_html(
         ".pill-ov{background:linear-gradient(135deg,#1d4ed8,#0284c7);color:#fff;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px}"
         ".pill-cn{background:#64748b;color:#fff;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px}"
         ".meta{color:#64748b;font-size:11.5px;font-weight:600}"
-        ".c-ttl{font-size:15.5px;font-weight:700;line-height:1.45;margin:4px 0 3px;color:#0f172a}"
-        ".c-en{font-size:11.5px;color:#64748b;line-height:1.4;margin-bottom:7px;font-family:ui-sans-serif,system-ui,sans-serif}"
+        ".c-ttl{display:block;font-size:15.5px;font-weight:700;line-height:1.45;margin:4px 0 3px;color:#0f172a;text-decoration:none}"
+        ".c-en{font-size:11.5px;color:#64748b;line-height:1.4;margin-bottom:7px}"
         ".c-img{width:100%;max-height:210px;object-fit:cover;display:block;border-radius:9px;margin:8px 0;background:#e2e8f0}"
-        ".c-sum{background:#f8fafc;border-left:3px solid #2563eb;padding:8px 10px;border-radius:0 8px 8px 0;font-size:13.5px;color:#1e293b;line-height:1.68}"
+        ".c-sum{background:#f8fafc;border-left:3px solid #2563eb;padding:8px 10px;border-radius:0 8px 8px 0;font-size:13.5px;color:#1e293b;line-height:1.65}"
         ".c-sum b{color:#1d4ed8}"
-        ".c-lnk{text-align:right;margin-top:7px}.c-lnk a{color:#2563eb;font-size:12px;text-decoration:none}"
+        ".btn-read{display:block;text-align:center;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:8px;padding:7px 10px;margin-top:9px;font-size:12.5px;font-weight:700;text-decoration:none}"
         ".sec-h{font-size:15px;font-weight:700;margin-bottom:6px}"
-        ".q-i{padding:9px 0;border-bottom:1px dashed #e2e8f0}.q-i:last-child{border-bottom:none}"
-        ".q-ttl{font-size:14px;font-weight:600;line-height:1.45}.q-ttl a{color:#0f172a;text-decoration:none}"
+        ".q-d{padding:8px 0;border-bottom:1px dashed #e2e8f0}.q-d:last-child{border-bottom:none}"
+        ".q-sum-h{cursor:pointer;font-size:13.8px;font-weight:600;line-height:1.48;color:#0f172a;outline:none}"
         ".q-src{color:#1d4ed8;font-size:12px;margin-right:5px}"
-        ".q-en{font-size:11px;color:#94a3b8;margin-top:2px}"
-        ".q-sum{font-size:12.5px;color:#334155;line-height:1.58;margin-top:4px}"
-        ".ft{text-align:center;color:#94a3b8;font-size:11px;padding:8px 0;line-height:1.5}"
+        ".q-pop{background:#f8fafc;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:12.8px;color:#334155;line-height:1.6}"
+        ".ft{text-align:center;color:#94a3b8;font-size:11px;padding:8px 0}"
         "</style>"
     )
 
+    active_quick = list(quick_all)
     while True:
-        total_shown = len(featured_all) + len(quick_all)
-        ov_cnt = sum(1 for x in (featured_all + quick_all) if x["is_overseas"])
+        total_shown = len(featured_all) + len(active_quick)
+        ov_cnt = sum(1 for x in (featured_all + active_quick) if x["is_overseas"])
         cn_cnt = total_shown - ov_cnt
         push_title = f"🌍 全球一手 AI 内参 · {date_str}{period_label}（海外{ov_cnt}条+国内{cn_cnt}条）"
 
+        # 3. 底部【更多海外一手编译】—— 每条都支持 <details> 点击展开 + 打开免梯中文全文阅读页！
         quick_rows = []
-        for qt in quick_all:
+        for qt in active_quick:
             is_ov = qt["is_overseas"]
             flag = "🌍" if is_ov else "🇨🇳"
             src = html.escape(qt["source"])
             t_zh = html.escape(qt.get("title_zh") or qt["title_orig"])
-            t_en = (
-                f"<div class='q-en'>{html.escape(qt['title_orig'])}</div>"
-                if is_ov and not has_cjk(qt["title_orig"])
-                else ""
-            )
-            url = html.escape(qt["url"])
-            s_zh = html.escape(trim_chinese_digest(qt.get("summary") or "", max_chars=145))
+            full_link = html.escape(qt["_anchor_url"])
+            s_zh = html.escape(trim_chinese_digest(qt.get("summary") or "", max_chars=155))
             quick_rows.append(
-                f"<div class='q-i'>"
-                f"<div class='q-ttl'><span class='q-src'>{flag} [{src}]</span><a href='{url}'>{t_zh}</a></div>"
-                f"{t_en}"
-                f"<div class='q-sum'>{s_zh}</div>"
-                f"</div>"
+                f"<details class='q-d'>"
+                f"<summary class='q-sum-h'><span class='q-src'>{flag} [{src}]</span>{t_zh} "
+                f"<span class='tap-hint'>▾ 展开</span></summary>"
+                f"<div class='q-pop'>{s_zh}"
+                f"<div class='ov-go'><a href='{full_link}'>📖 阅读完整中文全文译文（免梯直开） →</a></div>"
+                f"</div></details>"
             )
 
         quick_section = (
-            f"<div class='card'><div class='sec-h'>⚡ 更多海外一手编译 & 国内要闻补充</div>{''.join(quick_rows)}</div>"
+            f"<div class='card'><div class='sec-h'>⚡ 更多海外一手编译 & 国内补充（点击任意标题展开）</div>"
+            f"{''.join(quick_rows)}</div>"
             if quick_rows
             else ""
         )
 
         img_count = sum(1 for x in featured_all if x.get("wechat_image"))
+        safe_reader_url = html.escape(reader_url)
         body_fragment = (
             f"{css}<div class='tr-w'>"
             f"<div class='hero'>"
-            f"<div class='hero-sub'>🌍 海外一手高权重 (80%+) · 原文深抓中文编译 · 配图免梯加速</div>"
+            f"<div class='hero-sub'>🌍 海外一手高权重 (80%+) · 全文中文精译 · 微信免梯直开</div>"
             f"<div class='hero-t'>全球 AI 一手图文内参（{date_str} {period_label}）</div>"
-            f"<div class='hero-sub'>{time_str} 更新｜海外捕获 {total_ov_raw} 条 + 国内 {total_dom_raw} 条 → 精选 {total_shown} 条深读 · {img_count} 张原版配图</div>"
+            f"<div class='hero-sub'>{time_str} 更新｜精选 {total_shown} 篇全文编译 · {img_count} 张原版配图</div>"
+            f"<a class='hero-btn' href='{safe_reader_url}'>📚 一键进入本期「完整中文全文 + 组图」阅读站 →</a>"
             f"</div>"
             f"<div class='box-ov'>"
-            f"<div class='ov-h'>📌 海外一手 AI 核心速览（已全中文编译，手机免梯直接读）</div>"
-            f"<div class='ov-tip'>已自动深入海外英文原站提取正文并完成中文编译与原图加速镜像，无需点开外链即可通读全部核心信息。</div>"
+            f"<div class='ov-h'>📌 海外一手 AI 核心速览（点击任意条目立即展开）</div>"
             f"{''.join(overview_rows)}"
             f"</div>"
-            f"<div class='sec-t'>🖼️ 全球一手重点图文深读（中英对照 + 原文配图）</div>"
+            f"<div class='sec-t'>🖼️ 全球一手重点图文深读（点击标题/配图/按钮阅读全文）</div>"
             f"{''.join(featured_cards)}"
             f"{quick_section}"
-            f"<div class='ft'>一手源：OpenAI · Google AI · Hugging Face · TechCrunch · The Verge · MIT Tech Review · MarkTechPost · Hacker News · Simon Willison（辅以少量国内重磅）</div>"
+            f"<div class='ft'>OpenAI · Google AI · Hugging Face · TechCrunch · The Verge · MIT Tech Review · MarkTechPost · Hacker News</div>"
             f"</div>"
         )
-        if len(body_fragment.encode("utf-8")) <= 18500 or len(quick_all) <= 1:
+        if len(body_fragment.encode("utf-8")) <= 18500 or len(active_quick) <= 1:
             break
-        quick_all = quick_all[:-1]
+        active_quick = active_quick[:-1]
 
     return push_title, body_fragment
 
@@ -959,87 +1054,116 @@ def resolve_pushplus_token() -> str:
     return ""
 
 
-def main() -> int:
-    dry_run = "--dry-run" in sys.argv
-    freq_file = str(ROOT_DIR / "config" / "frequency_words.txt")
-    matcher = KeywordMatcher(freq_file)
-
-    print("=== 1. 开始采集海外一手 AI 核心源（高权重）与国内补充源（低权重） ===")
-    ov_items = fetch_rss_group(OVERSEAS_FIRST_HAND_FEEDS, matcher, is_overseas=True)
-    dom_rss = fetch_rss_group(DOMESTIC_RSS_FEEDS, matcher, is_overseas=False)
-    dom_hot = fetch_domestic_hotlists_low_weight(matcher)
-    dom_items = dom_rss + dom_hot
-
-    ov_selected, dom_selected = deduplicate_and_select(ov_items, dom_items)
-    print(
-        f"=== 2. 筛选完成：海外一手候选 {len(ov_items)} 条 → 精选 {len(ov_selected)} 条；"
-        f"国内候选 {len(dom_items)} 条 → 低权重补充 {len(dom_selected)} 条 ==="
-    )
-
-    all_selected = ov_selected + dom_selected
-    if not all_selected:
-        print("当前时段无匹配 AI 资讯，跳过推送。")
-        return 0
-
-    print("=== 3. 并发深入英文/中文原网页提取核心正文与原版高清配图 ===")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        all_selected = list(pool.map(enrich_from_source_webpage, all_selected))
-
-    print("=== 4. 并发执行海外一手英文资讯 -> 中文深度编译与原图免梯镜像加速 ===")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        all_selected = list(pool.map(translate_and_polish_item, all_selected))
-
-    ov_polished = [x for x in all_selected if x["is_overseas"]]
-    dom_polished = [x for x in all_selected if not x["is_overseas"]]
-
-    cst_tz = datetime.timezone(datetime.timedelta(hours=8))
-    now_cst = datetime.datetime.now(cst_tz)
-    title, html_body = build_global_bilingual_html(
-        ov_polished, dom_polished, len(ov_items), len(dom_items), now_cst
-    )
-    html_bytes = len(html_body.encode("utf-8"))
-    print(f"=== 5. 全球一手双语图文 HTML 构建完成：{title}（大小 {html_bytes} 字节） ===")
-
-    out_preview = ROOT_DIR / "output" / "latest_rich_digest.html"
-    out_preview.parent.mkdir(parents=True, exist_ok=True)
-    out_preview.write_text(html_body, encoding="utf-8")
-
-    for i, it in enumerate(ov_polished[:8], 1):
-        print(
-            f"  [海外#{i}] [{it['source']}] {it.get('title_zh')} (EN: {it['title_orig'][:45]}) "
-            f"| 图:{'有' if it.get('wechat_image') else '无'} | 中译摘要:{(it.get('summary') or '')[:65]}"
-        )
-
-    if dry_run:
-        return 0
-
+def send_payload_file(payload_path: Path) -> int:
+    data = json.loads(payload_path.read_text(encoding="utf-8"))
     token = resolve_pushplus_token()
     if not token:
         print("错误：未找到 PushPlus Token")
         return 1
-
     webhook_url = os.environ.get("GENERIC_WEBHOOK_URL", "").strip() or "https://www.pushplus.plus/send"
     resp = requests.post(
         webhook_url,
         headers={"Content-Type": "application/json"},
         json={
             "token": token,
-            "title": title,
-            "content": html_body,
+            "title": data["title"],
+            "content": data["content"],
             "template": "html",
         },
         timeout=30,
     )
     print(f"PushPlus 响应 HTTP {resp.status_code}: {resp.text[:300]}")
-    try:
-        rj = resp.json()
-        if rj.get("code") == 200:
-            print("✅ PushPlus 全球一手 AI 图文简报推送成功！")
-            return 0
-        print(f"❌ PushPlus 返回异常: {rj}")
-        return 1
-    except Exception:
-        return 0 if 200 <= resp.status_code < 300 else 1
+    rj = resp.json()
+    if rj.get("code") == 200:
+        print(f"✅ PushPlus 推送成功！全文阅读站地址: {data.get('reader_url')}")
+        return 0
+    print(f"❌ PushPlus 返回异常: {rj}")
+    return 1
+
+
+def main() -> int:
+    if "--send-only" in sys.argv:
+        return send_payload_file(ROOT_DIR / "output" / "pushplus_payload.json")
+
+    build_only = "--build-only" in sys.argv
+    dry_run = "--dry-run" in sys.argv
+
+    freq_file = str(ROOT_DIR / "config" / "frequency_words.txt")
+    matcher = KeywordMatcher(freq_file)
+
+    print("=== 1. 采集海外一手 AI 核心源（高权重）与国内补充源 ===")
+    ov_items = fetch_rss_group(OVERSEAS_FIRST_HAND_FEEDS, matcher, is_overseas=True)
+    dom_items = fetch_rss_group(DOMESTIC_RSS_FEEDS, matcher, is_overseas=False) + fetch_domestic_hotlists_low_weight(matcher)
+
+    ov_selected, dom_selected = deduplicate_and_select(ov_items, dom_items)
+    all_selected = ov_selected + dom_selected
+    if not all_selected:
+        print("当前时段无匹配 AI 资讯。")
+        return 0
+
+    print(f"=== 2. 并发深入 {len(all_selected)} 篇原网页抓取完整多段正文与高清组图 ===")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        all_selected = list(pool.map(enrich_full_article_from_webpage, all_selected))
+
+    print("=== 3. 并发执行全文多段中文精译 + 原版组图免梯镜像加速 ===")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        all_selected = list(pool.map(translate_full_article, all_selected))
+
+    ov_polished = [x for x in all_selected if x["is_overseas"]]
+    dom_polished = [x for x in all_selected if not x["is_overseas"]]
+
+    ov_with_img = [x for x in ov_polished if x.get("wechat_image")]
+    ov_no_img = [x for x in ov_polished if not x.get("wechat_image")]
+    ov_featured = (ov_with_img + ov_no_img)[:6]
+    ov_quick = [x for x in ov_polished if x not in ov_featured][:5]
+    dom_featured = dom_polished[:1]
+    dom_quick = dom_polished[1:3]
+
+    featured_all = ov_featured + dom_featured
+    quick_all = ov_quick + dom_quick
+    ordered_articles = featured_all + quick_all
+
+    cst_tz = datetime.timezone(datetime.timedelta(hours=8))
+    now_cst = datetime.datetime.now(cst_tz)
+    issue_slug = now_cst.strftime("%Y%m%d-%H%M")
+    reader_url = f"{PAGES_BASE_URL}/issues/{issue_slug}.html"
+
+    # 构建 PushPlus 微信页内卡片 + 免梯全文阅读站静态页
+    push_title, wechat_html = build_pushplus_wechat_html(
+        featured_all, quick_all, reader_url, len(ov_items), len(dom_items), now_cst
+    )
+    reader_html = build_hosted_full_reader_page(ordered_articles, push_title, now_cst)
+
+    pages_dir = ROOT_DIR / "output" / "pages"
+    (pages_dir / "issues").mkdir(parents=True, exist_ok=True)
+    (pages_dir / "issues" / f"{issue_slug}.html").write_text(reader_html, encoding="utf-8")
+    (pages_dir / "index.html").write_text(reader_html, encoding="utf-8")
+    (pages_dir / ".nojekyll").write_text("", encoding="utf-8")
+
+    payload_file = ROOT_DIR / "output" / "pushplus_payload.json"
+    payload_file.write_text(
+        json.dumps(
+            {
+                "title": push_title,
+                "content": wechat_html,
+                "reader_url": reader_url,
+                "issue_slug": issue_slug,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    print(
+        f"=== 4. 构建完成 ===\n"
+        f"  微信卡片大小: {len(wechat_html.encode('utf-8'))} 字节\n"
+        f"  全文阅读站大小: {len(reader_html.encode('utf-8'))} 字节 -> {reader_url}"
+    )
+
+    if dry_run or build_only:
+        return 0
+
+    return send_payload_file(payload_file)
 
 
 if __name__ == "__main__":
